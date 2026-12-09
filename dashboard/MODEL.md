@@ -1,4 +1,4 @@
-# Token Launch Radar — methodology (radar-7)
+# Token Launch Radar — methodology (radar-9)
 
 One model file (`lib/model.ts`) prices both `board.json` and this page from the sealed
 DefiLlama snapshot (758 protocols, 40 on the watchlist). No protocol is named anywhere
@@ -40,9 +40,12 @@ every dated protocol that already records a token: the full record of how long p
 ran before recording one (327 record one, base rate 63%). Terms: no-token age band
 (record rates 40% / 48% / 76% / 92% by band), log size, 7-day growth (negative — fast
 growth marks the pre-token phase), a sibling term (a different protocol sharing a name
-stem already records a token), and a category offset (the category's shrunk token
-rate, shrink 120, as a fixed logit offset). Leave-one-out Brier 0.156, AUC 0.839;
-walk-forward Brier 0.227, AUC 0.785. Chain count was tested and not kept.
+stem already records a token), a parent term (a shorter-named protocol whose name
+stems this name contains already records one — the off-list parent case), and a
+category offset (the category's shrunk token rate, shrink 60, as a fixed logit
+offset; ridge 0.3 — shrink and ridge picked on the held-out folds, not the full
+fit). Leave-one-out Brier 0.147, AUC 0.855; walk-forward Brier 0.195, AUC 0.834.
+Chain count was tested and not kept: it does not improve both held-out tests.
 
 ## Farm economics
 

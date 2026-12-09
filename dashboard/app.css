@@ -46,9 +46,9 @@ table{border-collapse:collapse;width:100%}
 .pills button.farm.on{background:#0f6f5c}
 .btn{border:1px solid #d8cdb2;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12.5px}
 .boardmeta{font-size:12.5px;color:#43505f;margin:8px 2px}
-.board{width:100%;font-size:13px}
+.board{width:100%;font-size:12.5px}
 .board th{text-align:left;font-size:10.5px;letter-spacing:.5px;text-transform:uppercase;color:#7a6a4a;padding:6px;border-bottom:2px solid #d8cdb2;background:#fffdf7}
-.board td{padding:5px 6px;border-bottom:1px solid #eee3cb;vertical-align:top}
+.board td{padding:3px 6px;border-bottom:1px solid #eee3cb;vertical-align:top}
 .board tbody tr{cursor:pointer;background:#fffdf7}
 .board tbody tr:hover{background:#fdf6e3}
 .rankn{font-weight:800;font-size:14px}
@@ -60,7 +60,7 @@ table{border-collapse:collapse;width:100%}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .oddsbar{display:inline-block;width:52px;height:7px;background:#e8e2cf;border-radius:4px;vertical-align:middle;margin-right:6px;position:relative}
 .oddsbar i{position:absolute;left:0;top:0;bottom:0;background:#0f6f5c;border-radius:4px}
-.rangebar{display:block;width:110px;height:8px;background:#eef0e6;border-radius:4px;position:relative;margin-top:3px}
+.rangebar{display:block;width:110px;height:7px;background:#eef0e6;border-radius:4px;position:relative;margin-top:1px}
 .rangebar i{position:absolute;top:0;bottom:0;background:#9fc7b5;border-radius:4px}
 .rangebar b{position:absolute;top:-2px;width:2px;height:12px;background:#132238}
 .v-farm{color:#0f6f5c;font-weight:800}.v-marg{color:#b7791f;font-weight:800}.v-skip{color:#8a94a3;font-weight:700}
