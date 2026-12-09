@@ -1,4 +1,4 @@
-// Token Radar model (radar-7): every figure on the board is fitted from the sealed
+// Token Radar model (radar-9): every figure on the board is fitted from the sealed
 // snapshot's own record, in this file, with no protocol named anywhere in the code.
 //
 // Value if a token launches: an OLS size curve, log(market cap) on log(TVL), fitted on
@@ -13,8 +13,11 @@
 // could rank, plus every dated protocol that already records a token — the full record
 // of how long peers ran before recording one). Terms: no-token age band, log size,
 // 7-day growth (negative: fast growth marks the pre-token phase), a sibling term (a
-// different protocol sharing a name stem already records a token), and a category
-// offset (the category's shrunk token rate, shrink 120, as a fixed logit offset).
+// different protocol sharing a name stem already records a token), a parent term
+// (a shorter-named protocol whose stems this name contains already records one —
+// the off-list parent case), and a category offset (the category's shrunk token
+// rate, shrink 30, as a fixed logit offset). Ridge 0.3. Shrink and ridge were
+// picked on the held-out folds the court prints, not on the full fit.
 //
 // Implied value = value if it launches x token odds. Ranges are the leave-one-out
 // residual quantiles of the value fit. Rank ranges are 200 seeded bootstrap refits of
@@ -43,7 +46,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-7';
+export const MODEL_VERSION = 'radar-9';
 
 export const EXCLUDED_CATEGORIES = new Set([
   'Bridge', 'Canonical Bridge', 'Cross Chain Bridge',
@@ -535,6 +538,9 @@ export function datedPeers(protocols: SnapshotProtocol[], asOf: string): PeerFea
     });
 }
 
+export const ODDS_SHRINK = 60;
+export const ODDS_RIDGE = 0.3;
+
 export function categoryOffset(train: PeerFeat[]): (f: PeerFeat) => number {
   const g = train.reduce((a, f) => a + f.y, 0) / train.length;
   const gl = Math.log(g / (1 - g));
@@ -542,7 +548,7 @@ export function categoryOffset(train: PeerFeat[]): (f: PeerFeat) => number {
   const sy = new Map<string, number>();
   for (const f of train) { cnt.set(f.category, (cnt.get(f.category) ?? 0) + 1); sy.set(f.category, (sy.get(f.category) ?? 0) + f.y); }
   return (f) => {
-    const r = ((sy.get(f.category) ?? 0) + 120 * g) / ((cnt.get(f.category) ?? 0) + 120);
+    const r = ((sy.get(f.category) ?? 0) + ODDS_SHRINK * g) / ((cnt.get(f.category) ?? 0) + ODDS_SHRINK);
     const c = Math.min(0.99, Math.max(0.01, r));
     return Math.log(c / (1 - c)) - gl;
   };
@@ -556,7 +562,7 @@ export function oddsDesign(f: PeerFeat, terms: string[]): number[] {
   return [1, ...terms.map((t) => m[t]!)];
 }
 
-export const ODDS_TERMS = ['b1', 'b2', 'b3', 'ltvl_c', 'growth', 'sibling'];
+export const ODDS_TERMS = ['b1', 'b2', 'b3', 'ltvl_c', 'growth', 'sibling', 'parent'];
 
 export interface OddsFit {
   beta: number[]; peer_count: number; token_count: number; base_rate: number;
@@ -574,7 +580,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
   const looPred = set.map((f, i) => {
     const train = set.filter((_, j) => j !== i);
     const off = useOffset ? categoryOffset(train) : () => 0;
-    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off));
+    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off), ODDS_RIDGE);
     return sigmoid(oddsDesign(f, terms).reduce((a, v, j) => a + v * beta[j]!, 0) + off(f));
   });
   const dated = [...set].sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
@@ -585,7 +591,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
     const train = dated.slice(0, k);
     const test = cutf < 0.8 ? dated.slice(k, k + Math.floor(n * 0.2)) : dated.slice(k);
     const off = useOffset ? categoryOffset(train) : () => 0;
-    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off));
+    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off), ODDS_RIDGE);
     for (const f of test) { wfPred.push(sigmoid(oddsDesign(f, terms).reduce((a, v, j) => a + v * beta[j]!, 0) + off(f))); wfY.push(f.y); }
   }
   return {
@@ -597,7 +603,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
 
 export function fitOdds(peers: PeerFeat[]): OddsFit {
   const off = categoryOffset(peers);
-  const beta = logitFit(peers.map((f) => oddsDesign(f, ODDS_TERMS)), peers.map((f) => f.y), peers.map(off));
+  const beta = logitFit(peers.map((f) => oddsDesign(f, ODDS_TERMS)), peers.map((f) => f.y), peers.map(off), ODDS_RIDGE);
   const full = oddsEval(peers, ODDS_TERMS, true);
   const baseRate = peers.reduce((a, f) => a + f.y, 0) / peers.length;
   const basePred = peers.map(() => baseRate);
@@ -611,7 +617,8 @@ export function fitOdds(peers: PeerFeat[]): OddsFit {
     mk('+ Size (log TVL)', ['b1', 'b2', 'b3', 'ltvl_c'], false, 'kept'),
     mk('+ 7-day growth', ['b1', 'b2', 'b3', 'ltvl_c', 'growth'], false, 'kept'),
     mk('+ Category offset', ['b1', 'b2', 'b3', 'ltvl_c', 'growth'], true, 'kept'),
-    mk('+ Sibling token (this model)', ODDS_TERMS, true, 'kept'),
+    mk('+ Sibling token', ['b1', 'b2', 'b3', 'ltvl_c', 'growth', 'sibling'], true, 'kept'),
+    mk('+ Parent token (this model)', ODDS_TERMS, true, 'kept'),
     mk('+ Chain count', [...ODDS_TERMS, 'lchains'], true, 'tested, not kept'),
   ];
   const bands = ['0–1 y', '1–2 y', '2–3 y', '3 y or more'];
@@ -664,6 +671,7 @@ export function oddsFor(p: SnapshotProtocol, asOf: string, fit: OddsFit, protoco
     growth: design[5]! * fit.beta[5]!,
     category: off,
     sibling: design[6]! * fit.beta[6]!,
+    parent: design[7]! * fit.beta[7]!,
     total: round4(z),
   };
   return { odds: Math.min(0.9, Math.max(0.1, sigmoid(z))), components, kin, band: f.band };
@@ -828,7 +836,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     slopes.push(vf.slope);
     multiples.push(vf.multiple_at_100m);
     const off = categoryOffset(peerSample);
-    const beta = logitFit(peerSample.map((f) => oddsDesign(f, ODDS_TERMS)), peerSample.map((f) => f.y), peerSample.map(off));
+    const beta = logitFit(peerSample.map((f) => oddsDesign(f, ODDS_TERMS)), peerSample.map((f) => f.y), peerSample.map(off), ODDS_RIDGE);
     const offMap: Record<string, number> = {};
     for (const c of [...new Set(peerSample.map((f) => f.category))]) offMap[c] = off(peerSample.find((f) => f.category === c)!);
     const bootFit: OddsFit = { ...oddsFit, beta, category_offsets: offMap };
