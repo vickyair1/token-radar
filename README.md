@@ -21,9 +21,11 @@ make.fun library.
   on the snapshot's 90 priced comps, plus a shrunk category effect. Walk-forward
   median miss ×2.08 against ×4.67 for a flat multiple; growth, age and chain count
   tested and rejected on both held-out folds.
-- **Token odds**: a logistic model on 518 dated peers (age band, size, 7-day growth,
-  sibling term, shrunk category offset). Leave-one-out Brier 0.156, AUC 0.839;
-  walk-forward Brier 0.227, AUC 0.785.
+- **Token odds**: a logistic model on 518 dated peers (no-token age in years, size,
+  7-day growth, sibling and parent terms, an off-list step-down for protocols the
+  house left off the watchlist above the floor, shrunk category offset). Every term
+  is kept only if it wins on both held-out folds. Leave-one-out Brier 0.139, AUC
+  0.872; walk-forward Brier 0.165, AUC 0.837.
 - **Implied value** = value × odds, with P25–P75 / P10–P90 ranges from leave-one-out
   residuals and rank ranges from 200 seeded bootstrap refits.
 - **Farm verdicts** price a plan deposit (0.02% of TVL, capped at $10,000) over 12
