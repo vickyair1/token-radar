@@ -1,4 +1,4 @@
-# Token Launch Radar — methodology (radar-9)
+# Token Launch Radar — methodology (radar-10)
 
 One model file (`lib/model.ts`) prices both `board.json` and this page from the sealed
 DefiLlama snapshot (758 protocols, 40 on the watchlist). No protocol is named anywhere
@@ -37,15 +37,18 @@ P25–P75 band holds 55% and P10–P90 holds 74%.
 
 A logistic model on 518 dated peers — every dated protocol the board could rank, plus
 every dated protocol that already records a token: the full record of how long peers
-ran before recording one (327 record one, base rate 63%). Terms: no-token age band
-(record rates 40% / 48% / 76% / 92% by band), log size, 7-day growth (negative — fast
-growth marks the pre-token phase), a sibling term (a different protocol sharing a name
-stem already records a token), a parent term (a shorter-named protocol whose name
-stems this name contains already records one — the off-list parent case), and a
-category offset (the category's shrunk token rate, shrink 60, as a fixed logit
-offset; ridge 0.3 — shrink and ridge picked on the held-out folds, not the full
-fit). Leave-one-out Brier 0.147, AUC 0.855; walk-forward Brier 0.195, AUC 0.834.
-Chain count was tested and not kept: it does not improve both held-out tests.
+ran before recording one (327 record one, base rate 63%; record rates by age cohort
+40% / 48% / 76% / 92%). Terms, each kept only if it lowers the Brier score and raises
+the AUC on both held-out folds: no-token age in years, log size, 7-day growth
+(negative — fast growth marks the pre-token phase), a sibling term (a different
+protocol sharing a name stem already records a token), a parent term (a shorter-named
+protocol whose name stems this name contains already records one), an off-list
+step-down (the house left the protocol off the watchlist above the $50M floor — its
+family already records a token, so a second launch is less likely; 19 dated peers
+carry the flag and none records a token), and a category offset (the category's
+shrunk token rate, shrink 120, as a fixed logit offset). Leave-one-out Brier 0.139,
+AUC 0.872; walk-forward Brier 0.165, AUC 0.837. Chain count was tested and not kept:
+it improves neither fold. Odds are bounded to 10%–90%.
 
 ## Farm economics
 
