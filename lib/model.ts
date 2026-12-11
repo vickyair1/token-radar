@@ -1,4 +1,4 @@
-// Token Radar model (radar-9): every figure on the board is fitted from the sealed
+// Token Radar model (radar-10): every figure on the board is fitted from the sealed
 // snapshot's own record, in this file, with no protocol named anywhere in the code.
 //
 // Value if a token launches: an OLS size curve, log(market cap) on log(TVL), fitted on
@@ -11,13 +11,16 @@
 //
 // Token odds: a logistic model on the dated peers (every dated protocol the board
 // could rank, plus every dated protocol that already records a token — the full record
-// of how long peers ran before recording one). Terms: no-token age band, log size,
+// of how long peers ran before recording one). Terms: no-token age in years, log size,
 // 7-day growth (negative: fast growth marks the pre-token phase), a sibling term (a
-// different protocol sharing a name stem already records a token), a parent term
-// (a shorter-named protocol whose stems this name contains already records one —
-// the off-list parent case), and a category offset (the category's shrunk token
-// rate, shrink 30, as a fixed logit offset). Ridge 0.3. Shrink and ridge were
-// picked on the held-out folds the court prints, not on the full fit.
+// different protocol sharing a name stem already records a token), a parent term (a
+// shorter-named protocol whose name stems this name contains already records one), an
+// off-list step-down (the house left the protocol off the watchlist above the floor:
+// its family already records a token, so a second launch is less likely), and a
+// category offset (the category's shrunk token rate, shrink 120, as a fixed logit
+// offset). Every term is kept only if it lowers the Brier score on both held-out
+// folds (leave-one-out and the time-ordered walk-forward); chain count fails and is
+// printed as tested, not kept.
 //
 // Implied value = value if it launches x token odds. Ranges are the leave-one-out
 // residual quantiles of the value fit. Rank ranges are 200 seeded bootstrap refits of
@@ -46,7 +49,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-9';
+export const MODEL_VERSION = 'radar-10';
 
 export const EXCLUDED_CATEGORIES = new Set([
   'Bridge', 'Canonical Bridge', 'Cross Chain Bridge',
@@ -516,11 +519,11 @@ export function validateValue(comps: CompFeat[]): ValueValidation {
 
 export interface PeerFeat {
   slug: string; name: string; category: string; y: number;
-  band: number; ltvl_c: number; growth: number; sibling: number; parent: number;
-  lchains: number; listed_at: string | null; age_days: number | null; tvl_usd: number;
+  band: number; age_y: number; ltvl_c: number; growth: number; sibling: number; parent: number;
+  offlist: number; lchains: number; listed_at: string | null; age_days: number | null; tvl_usd: number;
 }
 
-export function datedPeers(protocols: SnapshotProtocol[], asOf: string): PeerFeat[] {
+export function datedPeers(protocols: SnapshotProtocol[], asOf: string, watchlist: Set<string> = new Set(), floorUsd = 50_000_000): PeerFeat[] {
   const versioned = versionedSlugs(protocols, 50_000_000);
   return protocols
     .filter((p) => p.listed_at !== null && (isCandidateShape(p, versioned) || hasToken(p)))
@@ -530,16 +533,16 @@ export function datedPeers(protocols: SnapshotProtocol[], asOf: string): PeerFea
       return {
         slug: p.slug, name: p.name, category: p.category ?? '(uncategorised)', y: hasToken(p) ? 1 : 0,
         band: (a ?? 365) < 365 ? 0 : (a ?? 365) < 730 ? 1 : (a ?? 365) < 1095 ? 2 : 3,
+        age_y: (a ?? 365) / 365,
         ltvl_c: Math.log(p.tvl_usd) - Math.log(1e8),
         growth: Math.max(-60, Math.min(120, p.change_7d ?? 0)) / 100,
-        sibling: kin.sibling, parent: kin.parent, lchains: Math.log1p(p.chains.length),
+        sibling: kin.sibling, parent: kin.parent,
+        offlist: !hasToken(p) && isCandidateShape(p, versioned) && p.tvl_usd >= floorUsd && !watchlist.has(p.slug) ? 1 : 0,
+        lchains: Math.log1p(p.chains.length),
         listed_at: p.listed_at, age_days: a, tvl_usd: p.tvl_usd,
       };
     });
 }
-
-export const ODDS_SHRINK = 60;
-export const ODDS_RIDGE = 0.3;
 
 export function categoryOffset(train: PeerFeat[]): (f: PeerFeat) => number {
   const g = train.reduce((a, f) => a + f.y, 0) / train.length;
@@ -548,7 +551,7 @@ export function categoryOffset(train: PeerFeat[]): (f: PeerFeat) => number {
   const sy = new Map<string, number>();
   for (const f of train) { cnt.set(f.category, (cnt.get(f.category) ?? 0) + 1); sy.set(f.category, (sy.get(f.category) ?? 0) + f.y); }
   return (f) => {
-    const r = ((sy.get(f.category) ?? 0) + ODDS_SHRINK * g) / ((cnt.get(f.category) ?? 0) + ODDS_SHRINK);
+    const r = ((sy.get(f.category) ?? 0) + 120 * g) / ((cnt.get(f.category) ?? 0) + 120);
     const c = Math.min(0.99, Math.max(0.01, r));
     return Math.log(c / (1 - c)) - gl;
   };
@@ -556,13 +559,13 @@ export function categoryOffset(train: PeerFeat[]): (f: PeerFeat) => number {
 
 export function oddsDesign(f: PeerFeat, terms: string[]): number[] {
   const m: Record<string, number> = {
-    b1: f.band === 1 ? 1 : 0, b2: f.band === 2 ? 1 : 0, b3: f.band === 3 ? 1 : 0,
-    ltvl_c: f.ltvl_c, growth: f.growth, sibling: f.sibling, parent: f.parent, lchains: f.lchains,
+    age_y: f.age_y, ltvl_c: f.ltvl_c, growth: f.growth, sibling: f.sibling, parent: f.parent,
+    offlist: f.offlist, lchains: f.lchains,
   };
   return [1, ...terms.map((t) => m[t]!)];
 }
 
-export const ODDS_TERMS = ['b1', 'b2', 'b3', 'ltvl_c', 'growth', 'sibling', 'parent'];
+export const ODDS_TERMS = ['age_y', 'ltvl_c', 'growth', 'sibling', 'parent', 'offlist'];
 
 export interface OddsFit {
   beta: number[]; peer_count: number; token_count: number; base_rate: number;
@@ -580,7 +583,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
   const looPred = set.map((f, i) => {
     const train = set.filter((_, j) => j !== i);
     const off = useOffset ? categoryOffset(train) : () => 0;
-    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off), ODDS_RIDGE);
+    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off));
     return sigmoid(oddsDesign(f, terms).reduce((a, v, j) => a + v * beta[j]!, 0) + off(f));
   });
   const dated = [...set].sort((a, b) => (a.listed_at! < b.listed_at! ? -1 : 1));
@@ -591,7 +594,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
     const train = dated.slice(0, k);
     const test = cutf < 0.8 ? dated.slice(k, k + Math.floor(n * 0.2)) : dated.slice(k);
     const off = useOffset ? categoryOffset(train) : () => 0;
-    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off), ODDS_RIDGE);
+    const beta = logitFit(train.map((x) => oddsDesign(x, terms)), train.map((x) => x.y), train.map(off));
     for (const f of test) { wfPred.push(sigmoid(oddsDesign(f, terms).reduce((a, v, j) => a + v * beta[j]!, 0) + off(f))); wfY.push(f.y); }
   }
   return {
@@ -603,7 +606,7 @@ function oddsEval(peers: PeerFeat[], terms: string[], useOffset: boolean): { loo
 
 export function fitOdds(peers: PeerFeat[]): OddsFit {
   const off = categoryOffset(peers);
-  const beta = logitFit(peers.map((f) => oddsDesign(f, ODDS_TERMS)), peers.map((f) => f.y), peers.map(off), ODDS_RIDGE);
+  const beta = logitFit(peers.map((f) => oddsDesign(f, ODDS_TERMS)), peers.map((f) => f.y), peers.map(off));
   const full = oddsEval(peers, ODDS_TERMS, true);
   const baseRate = peers.reduce((a, f) => a + f.y, 0) / peers.length;
   const basePred = peers.map(() => baseRate);
@@ -613,12 +616,13 @@ export function fitOdds(peers: PeerFeat[]): OddsFit {
   };
   const court = [
     { term: 'Base rate of peers', loo_brier: round4(brier(peers.map((f) => f.y), basePred)), loo_auc: 0.5, walkfwd_brier: round4(brier(peers.map((f) => f.y), basePred)), walkfwd_auc: 0.5, verdict: 'baseline' },
-    mk('No-token age band', ['b1', 'b2', 'b3'], false, 'kept'),
-    mk('+ Size (log TVL)', ['b1', 'b2', 'b3', 'ltvl_c'], false, 'kept'),
-    mk('+ 7-day growth', ['b1', 'b2', 'b3', 'ltvl_c', 'growth'], false, 'kept'),
-    mk('+ Category offset', ['b1', 'b2', 'b3', 'ltvl_c', 'growth'], true, 'kept'),
-    mk('+ Sibling token', ['b1', 'b2', 'b3', 'ltvl_c', 'growth', 'sibling'], true, 'kept'),
-    mk('+ Parent token (this model)', ODDS_TERMS, true, 'kept'),
+    mk('No-token age (years)', ['age_y'], false, 'kept'),
+    mk('+ Size (log TVL)', ['age_y', 'ltvl_c'], false, 'kept'),
+    mk('+ 7-day growth', ['age_y', 'ltvl_c', 'growth'], false, 'kept'),
+    mk('+ Sibling token', ['age_y', 'ltvl_c', 'growth', 'sibling'], false, 'kept'),
+    mk('+ Parent token', ['age_y', 'ltvl_c', 'growth', 'sibling', 'parent'], false, 'kept'),
+    mk('+ Off-list step-down', ['age_y', 'ltvl_c', 'growth', 'sibling', 'parent', 'offlist'], false, 'kept'),
+    mk('+ Category offset (this model)', ODDS_TERMS, true, 'kept'),
     mk('+ Chain count', [...ODDS_TERMS, 'lchains'], true, 'tested, not kept'),
   ];
   const bands = ['0–1 y', '1–2 y', '2–3 y', '3 y or more'];
@@ -650,15 +654,20 @@ export function fitOdds(peers: PeerFeat[]): OddsFit {
   };
 }
 
-export function oddsFor(p: SnapshotProtocol, asOf: string, fit: OddsFit, protocols: SnapshotProtocol[]): { odds: number; components: Record<string, number>; kin: KinshipInfo; band: number } {
+export function oddsFor(p: SnapshotProtocol, asOf: string, fit: OddsFit, protocols: SnapshotProtocol[], watchlist: Set<string> = new Set(), floorUsd = 50_000_000): { odds: number; components: Record<string, number>; kin: KinshipInfo; band: number; offlist: number } {
   const a = ageDays(asOf, p.listed_at);
   const kin = kinshipInfo(p, protocols);
   const f: PeerFeat = {
     slug: p.slug, name: p.name, category: p.category ?? '(uncategorised)', y: 0,
     band: (a ?? 365) < 365 ? 0 : (a ?? 365) < 730 ? 1 : (a ?? 365) < 1095 ? 2 : 3,
+    age_y: (a ?? 365) / 365,
     ltvl_c: Math.log(p.tvl_usd) - Math.log(1e8),
     growth: Math.max(-60, Math.min(120, p.change_7d ?? 0)) / 100,
-    sibling: kin.sibling, parent: kin.parent, lchains: Math.log1p(p.chains.length),
+    sibling: kin.sibling, parent: kin.parent,
+    // oddsFor prices board rows only (rankable: candidate shape, no token recorded),
+    // so the off-list step-down reduces to above the floor and not on the watchlist.
+    offlist: p.tvl_usd >= floorUsd && !watchlist.has(p.slug) ? 1 : 0,
+    lchains: Math.log1p(p.chains.length),
     listed_at: p.listed_at, age_days: a, tvl_usd: p.tvl_usd,
   };
   const design = oddsDesign(f, ODDS_TERMS);
@@ -666,15 +675,16 @@ export function oddsFor(p: SnapshotProtocol, asOf: string, fit: OddsFit, protoco
   const z = design.reduce((acc, v, j) => acc + v * fit.beta[j]!, 0) + off;
   const components: Record<string, number> = {
     constant: fit.beta[0]!,
-    age_band: design[1]! * fit.beta[1]! + design[2]! * fit.beta[2]! + design[3]! * fit.beta[3]!,
-    size: design[4]! * fit.beta[4]!,
-    growth: design[5]! * fit.beta[5]!,
+    age_years: design[1]! * fit.beta[1]!,
+    size: design[2]! * fit.beta[2]!,
+    growth: design[3]! * fit.beta[3]!,
+    sibling: design[4]! * fit.beta[4]!,
+    parent: design[5]! * fit.beta[5]!,
+    offlist: design[6]! * fit.beta[6]!,
     category: off,
-    sibling: design[6]! * fit.beta[6]!,
-    parent: design[7]! * fit.beta[7]!,
     total: round4(z),
   };
-  return { odds: Math.min(0.9, Math.max(0.1, sigmoid(z))), components, kin, band: f.band };
+  return { odds: Math.min(0.9, Math.max(0.1, sigmoid(z))), components, kin, band: f.band, offlist: f.offlist };
 }
 
 // ---------------------------------------------------------------- board
@@ -789,10 +799,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     }
   }
   const valueValidation = validateValue(comps);
-  const peers = datedPeers(protocols, asOf);
-  const oddsFit = fitOdds(peers);
-
   const watchlist = new Set(snapshot.watchlist);
+  const peers = datedPeers(protocols, asOf, watchlist, snapshot.floor_usd);
+  const oddsFit = fitOdds(peers);
   const versioned = versionedSlugs(protocols, snapshot.floor_usd);
   const boardProtos = protocols.filter((p) => isRankable(p, versioned));
   const scopeOf = (p: SnapshotProtocol): 'watchlist' | 'off-list' | 'early' =>
@@ -811,7 +820,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const scored = boardProtos.map((p) => {
     const cat = p.category ?? '(uncategorised)';
     const vp = valuePredict(valueFit, Math.log(p.tvl_usd), cat);
-    const od = oddsFor(p, asOf, oddsFit, protocols);
+    const od = oddsFor(p, asOf, oddsFit, protocols, watchlist, snapshot.floor_usd);
     const implied = vp.value * od.odds;
     return { p, cat, vp, od, implied };
   }).sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : 1));
@@ -836,13 +845,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     slopes.push(vf.slope);
     multiples.push(vf.multiple_at_100m);
     const off = categoryOffset(peerSample);
-    const beta = logitFit(peerSample.map((f) => oddsDesign(f, ODDS_TERMS)), peerSample.map((f) => f.y), peerSample.map(off), ODDS_RIDGE);
+    const beta = logitFit(peerSample.map((f) => oddsDesign(f, ODDS_TERMS)), peerSample.map((f) => f.y), peerSample.map(off));
     const offMap: Record<string, number> = {};
     for (const c of [...new Set(peerSample.map((f) => f.category))]) offMap[c] = off(peerSample.find((f) => f.category === c)!);
     const bootFit: OddsFit = { ...oddsFit, beta, category_offsets: offMap };
     const bootScored = boardProtos.map((p) => {
       const vp = valuePredict(vf, Math.log(p.tvl_usd), p.category ?? '(uncategorised)');
-      const od = oddsFor(p, asOf, bootFit, protocols);
+      const od = oddsFor(p, asOf, bootFit, protocols, watchlist, snapshot.floor_usd);
       return { slug: p.slug, implied: vp.value * od.odds };
     }).sort((a, b) => b.implied - a.implied);
     bootScored.forEach((r, i) => {
